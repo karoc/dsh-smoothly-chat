@@ -10,7 +10,7 @@
 import assert from 'node:assert/strict'
 import { randomBytes } from 'node:crypto'
 import { createServer } from 'node:http'
-import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { ChatNode, createApiHandler, sha256Hex } from '../lib/core.js'
@@ -345,6 +345,137 @@ await scenario('unknown routes answer 404 and the retry route accepts', async ()
     assert.equal(typeof settings.body.settings.name, 'string')
   } finally {
     await a.close()
+  }
+})
+
+await scenario('attachments can be listed, removed and deleted through the API', async () => {
+  const a = await makeNode('att-api-a')
+  const b = await makeNode('att-api-b')
+  try {
+    const invite = await call(a, '/invite', { method: 'POST' })
+    await call(b, '/pair', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ invitation: invite.body.string }),
+    })
+    await call(a, '/requests/approve', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ deviceId: b.node.self.deviceId }),
+    })
+    await b.node.retryPendingPairs()
+
+    const bytes = randomBytes(1024)
+    await call(a, `/upload?peer=${encodeURIComponent(b.node.self.deviceId)}&name=${encodeURIComponent('api-file.bin')}`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/octet-stream' },
+      body: bytes,
+    })
+    await a.node.flush()
+
+    const listed = await call(b, '/attachments')
+    assert.equal(listed.status, 200)
+    assert.equal(listed.body.rows.length, 1)
+    assert.equal(listed.body.rows[0].dir, 'in')
+    assert.equal(listed.body.rows[0].hasFile, true)
+    assert.equal(listed.body.rows[0].sourcePath, undefined, 'browser uploads have no source path')
+    assert.equal(listed.body.totals.receivedBytes, bytes.length)
+    const id = listed.body.rows[0].id
+
+    const removed = await call(b, '/attachments/delete', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ peerId: a.node.self.deviceId, id }),
+    })
+    assert.equal(removed.status, 200)
+    const afterRemove = await call(b, '/attachments')
+    assert.equal(afterRemove.body.rows[0].hasFile, false)
+    assert.equal(afterRemove.body.rows[0].attachmentRemoved, true)
+    const thread = await call(b, `/thread?peer=${encodeURIComponent(a.node.self.deviceId)}`)
+    assert.equal(thread.body.messages.at(-1).attachmentRemoved, true, 'the message stays and says so')
+
+    const deleted = await call(b, '/messages/delete', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ peerId: a.node.self.deviceId, ids: [id] }),
+    })
+    assert.equal(deleted.status, 200)
+    assert.equal(deleted.body.removed, 1)
+    const afterDelete = await call(b, `/thread?peer=${encodeURIComponent(a.node.self.deviceId)}`)
+    assert.equal(afterDelete.body.messages.some(message => message.id === id), false)
+    const again = await call(b, '/messages/delete', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ peerId: a.node.self.deviceId, ids: [id] }),
+    })
+    assert.equal(again.body.removed, 0, 'deletion is idempotent')
+  } finally {
+    await a.close()
+    await b.close()
+  }
+})
+
+await scenario('send-path validates and reveal-source reports a missing original', async () => {
+  const a = await makeNode('path-api-a')
+  const b = await makeNode('path-api-b')
+  const dir = await mkdtemp(join(tmpdir(), 'dsc-src-'))
+  const source = join(dir, 'from-disk.bin')
+  try {
+    await writeFile(source, randomBytes(512))
+    const invite = await call(a, '/invite', { method: 'POST' })
+    await call(b, '/pair', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ invitation: invite.body.string }),
+    })
+    await call(a, '/requests/approve', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ deviceId: b.node.self.deviceId }),
+    })
+    await b.node.retryPendingPairs()
+
+    const missing = await call(a, '/send-path', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ path: join(dir, 'nope.bin') }),
+    })
+    assert.equal(missing.status, 400, 'a missing path must be refused before queuing')
+
+    const sent = await call(a, '/send-path', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ path: source }),
+    })
+    assert.equal(sent.status, 200)
+    assert.equal(sent.body.messages[0].file.sourcePath, source)
+    await a.node.flush()
+
+    const listed = await call(a, '/attachments')
+    assert.equal(listed.body.rows[0].dir, 'out')
+    assert.equal(listed.body.rows[0].hasFile, false)
+    assert.equal(listed.body.rows[0].sourcePath, source)
+    assert.equal(listed.body.rows[0].sourceExists, true)
+
+    const revealed = await call(a, '/reveal-source', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ peerId: b.node.self.deviceId, id: sent.body.messages[0].id }),
+    })
+    assert.ok([200, 501].includes(revealed.status), `unexpected reveal status ${revealed.status}`)
+
+    await rm(source)
+    const gone = await call(a, '/reveal-source', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ peerId: b.node.self.deviceId, id: sent.body.messages[0].id }),
+    })
+    assert.equal(gone.status, 410, 'a vanished original is reported as gone')
+    assert.match(gone.body.error, /no longer exists/u)
+  } finally {
+    await a.close()
+    await b.close()
+    await rm(dir, { recursive: true, force: true })
   }
 })
 

@@ -184,7 +184,7 @@ try {
     if (selected !== multiline) fail(`double-click selected ${JSON.stringify(selected)} instead of the whole message`)
     else note('double-click selected the whole multi-line message')
 
-    const copyAction = page.locator('.dsc-msg', { hasText: multiline.split('\n')[0] }).last().locator('.dsc-msg-action')
+    const copyAction = page.locator('.dsc-msg', { hasText: multiline.split('\n')[0] }).last().locator('.dsc-msg-action', { hasText: 'Copy' })
     await copyAction.click()
     await page.waitForTimeout(200)
     const clipboard = await page.evaluate(async () => navigator.clipboard.readText())
@@ -250,6 +250,61 @@ try {
   }, 15_000)
   if (!pasted) fail('a file pasted into the composer never reached the peer')
   else note('pasted file delivered to the peer')
+
+  // ── attachment manager, deletion and path send (host routes required) ──
+  const hostRoutes = await page.evaluate(async () => {
+    const response = await fetch('/smoothly-chat/api/attachments')
+    return response.status
+  }).catch(() => 0)
+  if (hostRoutes !== 200) {
+    note(`SKIP attachment-manager checks: the running host answered ${String(hostRoutes)} for /attachments — restart dsh web to exercise them`)
+  } else {
+    // ── attachment manager, deletion and path send ──────────────────────────
+    await page.locator('.dsc-btn', { hasText: 'Attachments' }).first().click()
+    const drawer = page.locator('[data-dsc-drawer="attachments"]')
+    const drawerVisible = await waitFor(async () => (await drawer.count()) > 0, 8_000)
+    if (!drawerVisible) fail('the attachment drawer did not open')
+    else {
+      const rows = drawer.locator('.dsc-att-row')
+      const listed = await waitFor(async () => (await rows.count()) >= 2, 10_000)
+      if (!listed) fail('the attachment drawer did not list the exchanged files')
+      else note('attachment drawer listed sent and received files')
+
+      const received = drawer.locator('.dsc-att-row', { hasText: 'e2e-payload.bin' }).first()
+      await received.locator('.dsc-msg-action', { hasText: 'Delete file' }).click()
+      const removed = await waitFor(async () => {
+        const thread = await node.store.readThread(pluginDeviceId)
+        return thread.some(message => message.file?.name === 'e2e-payload.bin' && message.attachmentRemoved === true)
+      }, 10_000)
+      if (!removed) fail('deleting an attachment did not mark its message')
+      else note('deleting an attachment kept the message and marked it')
+
+      await page.locator('.dsc-btn', { hasText: 'Close' }).click()
+      await page.waitForTimeout(300)
+    }
+
+    const deletable = page.locator('.dsc-msg', { hasText: marker }).last()
+    await deletable.hover()
+    await deletable.locator('.dsc-msg-action', { hasText: 'Delete message' }).click()
+    await deletable.locator('.dsc-msg-action', { hasText: 'Confirm' }).click()
+    const hidden = await waitFor(async () => (await page.locator(`text=${marker}`).count()) === 0, 8_000)
+    if (!hidden) fail('deleting a message left it on screen')
+    else note('deleted message disappeared from the thread')
+
+    // ── send by host path ───────────────────────────────────────────────────
+    const hostFile = join(await tempDir('path-send'), 'from-path.bin')
+    await writeFile(hostFile, randomBytes(257))
+    await page.locator('.dsc-btn', { hasText: 'Send by path' }).click()
+    await page.locator('.dsc-path-input').fill(hostFile)
+    await page.locator('.dsc-composer-row .dsc-btn.primary').last().click()
+    const pathArrived = await waitFor(async () => {
+      const thread = await node.store.readThread(pluginDeviceId)
+      return thread.some(message => message.dir === 'in' && message.file?.name === 'from-path.bin')
+    }, 15_000)
+    if (!pathArrived) fail('a file sent by host path never reached the peer')
+    else note('host-path send delivered the file')
+
+  }
 
   await page.screenshot({ path: '.verify/gui-live.png' }).catch(() => {})
 

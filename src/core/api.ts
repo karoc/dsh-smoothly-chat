@@ -14,7 +14,7 @@ import { spawn } from 'node:child_process'
 import { createReadStream, createWriteStream } from 'node:fs'
 import { rm, stat } from 'node:fs/promises'
 import type { IncomingMessage, ServerResponse } from 'node:http'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { pipeline } from 'node:stream/promises'
 import type { ChatNode } from './node.ts'
 import type { ThreadMessage } from './types.ts'
@@ -29,6 +29,28 @@ class ApiError extends Error {
   constructor(readonly status: number, message: string) {
     super(message)
   }
+}
+
+/**
+ * Open the OS file manager at `path`'s folder, selecting it when possible.
+ * Only paths this plugin derived itself are ever passed here — never a path a
+ * client sent.
+ */
+async function revealInFileManager(path: string): Promise<boolean> {
+  const [command, args] = process.platform === 'darwin'
+    ? ['open', ['-R', path]]
+    : process.platform === 'win32'
+      ? ['explorer.exe', [`/select,${path}`]]
+      : ['xdg-open', [dirname(path)]]
+  return new Promise<boolean>((resolve) => {
+    try {
+      const child = spawn(command, args, { detached: true, stdio: 'ignore' })
+      child.once('error', () => { resolve(false) })
+      child.once('spawn', () => { child.unref(); resolve(true) })
+    } catch {
+      resolve(false)
+    }
+  })
 }
 
 function sendJson(res: ServerResponse, status: number, value: unknown): void {
@@ -280,23 +302,65 @@ export function createApiHandler(node: ChatNode, options: ApiHandlerOptions = {}
       if (info === undefined || !info.isFile()) throw new ApiError(404, 'file not found')
       // Only the containing folder is revealed: opening the file itself would
       // execute whatever the peer sent.
-      const folder = node.store.fileDir(body.id)
-      const [command, args] = process.platform === 'darwin'
-        ? ['open', ['-R', path]]
-        : process.platform === 'win32'
-          ? ['explorer.exe', [`/select,${path}`]]
-          : ['xdg-open', [folder]]
-      const ok = await new Promise<boolean>((resolve) => {
-        try {
-          const child = spawn(command, args, { detached: true, stdio: 'ignore' })
-          child.once('error', () => { resolve(false) })
-          child.once('spawn', () => { child.unref(); resolve(true) })
-        } catch {
-          resolve(false)
-        }
-      })
-      if (!ok) throw new ApiError(501, 'no file manager available on this machine')
+      if (!await revealInFileManager(path)) throw new ApiError(501, 'no file manager available on this machine')
       sendJson(res, 200, { ok: true })
+      return
+    }
+
+    if (route === '/messages/delete' && method === 'POST') {
+      const body = await readJson<{ peerId?: string; ids?: unknown }>(req)
+      if (typeof body.peerId !== 'string' || !Array.isArray(body.ids)) throw new ApiError(400, 'peerId and ids are required')
+      const ids = body.ids.filter((id): id is string => typeof id === 'string')
+      if (ids.length === 0) throw new ApiError(400, 'ids must name at least one message')
+      const removed = await node.deleteMessages(body.peerId, ids)
+      sendJson(res, 200, { ok: true, removed })
+      return
+    }
+
+    if (route === '/attachments' && method === 'GET') {
+      sendJson(res, 200, { ok: true, ...await node.attachments() })
+      return
+    }
+
+    if (route === '/attachments/delete' && method === 'POST') {
+      const body = await readJson<{ peerId?: string; id?: string }>(req)
+      if (typeof body.peerId !== 'string' || typeof body.id !== 'string') throw new ApiError(400, 'peerId and id are required')
+      try {
+        await node.removeAttachment(body.peerId, body.id)
+      } catch (error) {
+        throw new ApiError(400, error instanceof Error ? error.message : String(error))
+      }
+      sendJson(res, 200, { ok: true })
+      return
+    }
+
+    if (route === '/reveal-source' && method === 'POST') {
+      const body = await readJson<{ peerId?: string; id?: string }>(req)
+      if (typeof body.peerId !== 'string' || typeof body.id !== 'string') throw new ApiError(400, 'peerId and id are required')
+      const source = await node.sourcePathOf(body.peerId, body.id)
+      if (source === undefined) throw new ApiError(404, 'this message was uploaded from the browser: the original path is unknown')
+      const info = await stat(source).catch(() => undefined)
+      if (info === undefined || !info.isFile()) throw new ApiError(410, 'the original file no longer exists')
+      if (!await revealInFileManager(source)) throw new ApiError(501, 'no file manager available on this machine')
+      sendJson(res, 200, { ok: true, path: source })
+      return
+    }
+
+    if (route === '/send-path' && method === 'POST') {
+      const body = await readJson<{ path?: string; name?: string; peerIds?: unknown }>(req)
+      if (typeof body.path !== 'string' || body.path.trim() === '') throw new ApiError(400, 'path is required')
+      const peerIds = Array.isArray(body.peerIds)
+        ? body.peerIds.filter((id): id is string => typeof id === 'string')
+        : []
+      try {
+        const targets = peerIds.length > 0
+          ? peerIds
+          : node.store.peers().filter(peer => peer.pairedAt !== undefined).map(peer => peer.deviceId)
+        const result = await node.sendByPath(targets, body.path, body.name)
+        sendJson(res, 200, { ok: true, batchId: result.batchId, messages: result.messages })
+      } catch (error) {
+        throw new ApiError(400, error instanceof Error ? error.message : String(error))
+      }
       return
     }
 

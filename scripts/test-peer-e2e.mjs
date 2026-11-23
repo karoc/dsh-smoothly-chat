@@ -15,6 +15,7 @@ import assert from 'node:assert/strict'
 import { randomBytes } from 'node:crypto'
 import { createServer } from 'node:net'
 import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
+import { existsSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
@@ -497,6 +498,134 @@ await scenario('a peer row tracks the address a verified request came from', asy
     await a.probe(b.self.deviceId)
     const healed = a.store.peer(b.self.deviceId)
     assert.equal(healed?.host, '127.0.0.1', 'the address is corrected from the authenticated request')
+  } finally {
+    await closeNode(a)
+    await closeNode(b)
+  }
+})
+
+await scenario('deleting a message hides it locally and frees its file', async () => {
+  const a = await makeNode('del-a')
+  const b = await makeNode('del-b')
+  try {
+    await pairNodes(a, b)
+    const source = join(await freshRoot('del-src'), 'trash.bin')
+    await writeFile(source, randomBytes(2048))
+    await a.sendText([b.self.deviceId], 'delete me')
+    await a.flush()
+    const textId = (await b.store.readThread(a.self.deviceId)).at(-1).id
+    await a.sendFile([b.self.deviceId], source, 'trash.bin')
+    await a.flush()
+    const fileId = (await b.store.readThread(a.self.deviceId)).at(-1).id
+    assert.equal(existsSync(join(b.store.fileDir(fileId), 'trash.bin')), true, 'the receiver keeps a copy first')
+
+    assert.equal(await b.deleteMessages(a.self.deviceId, [textId, fileId]), 2)
+    const remaining = await b.store.readThread(a.self.deviceId)
+    assert.equal(remaining.some(message => message.id === textId || message.id === fileId), false, 'deleted messages disappear')
+    assert.equal(existsSync(join(b.store.fileDir(fileId), 'trash.bin')), false, 'the deleted message takes its file')
+    assert.equal(await b.store.messageById(a.self.deviceId, textId), undefined, 'a deleted message cannot be addressed')
+    assert.equal(await b.deleteMessages(a.self.deviceId, [textId]), 0, 'deletion is idempotent')
+    assert.ok((await a.store.readThread(b.self.deviceId)).some(message => message.id === textId), 'the sender keeps its copy')
+    assert.equal(b.store.unreadCounts()[a.self.deviceId] ?? 0, 0, 'a deletion must not leave unread mail behind')
+  } finally {
+    await closeNode(a)
+    await closeNode(b)
+  }
+})
+
+await scenario('a deleted message stays deleted across a restart', async () => {
+  const root = await freshRoot('del-persist')
+  const b = await makeNode('del-persist-peer')
+  let a
+  let revived
+  try {
+    a = await ChatNode.create({ root, port: 0, bindHost: '127.0.0.1', advertiseHost: '127.0.0.1', name: 'del-persist', logger: () => {} })
+    await a.start()
+    await pairNodes(a, b)
+    await b.sendText([a.self.deviceId], 'gone after restart')
+    await b.flush()
+    const id = (await a.store.readThread(b.self.deviceId)).at(-1).id
+    await a.deleteMessages(b.self.deviceId, [id])
+    await a.stop()
+    a = undefined
+    revived = await ChatNode.create({ root, port: 0, bindHost: '127.0.0.1', advertiseHost: '127.0.0.1', name: 'del-persist', logger: () => {} })
+    await revived.start()
+    assert.equal((await revived.store.readThread(b.self.deviceId)).some(message => message.id === id), false, 'the tombstone survives a restart')
+    assert.equal(revived.store.unreadCounts()[b.self.deviceId] ?? 0, 0)
+  } finally {
+    if (a !== undefined) await a.stop().catch(() => {})
+    if (revived !== undefined) await revived.stop().catch(() => {})
+    await closeNode(b)
+  }
+})
+
+await scenario('removing an attachment keeps the message and drops the file', async () => {
+  const a = await makeNode('att-a')
+  const b = await makeNode('att-b')
+  try {
+    await pairNodes(a, b)
+    const source = join(await freshRoot('att-src'), 'keep-message.bin')
+    await writeFile(source, randomBytes(1024))
+    await a.sendFile([b.self.deviceId], source, 'keep-message.bin')
+    await a.flush()
+    const id = (await b.store.readThread(a.self.deviceId)).at(-1).id
+    await b.removeAttachment(a.self.deviceId, id)
+    const folded = (await b.store.readThread(a.self.deviceId)).find(message => message.id === id)
+    assert.ok(folded, 'the message stays')
+    assert.equal(folded.attachmentRemoved, true, 'the card can say the attachment is gone')
+    assert.equal(existsSync(join(b.store.fileDir(id), 'keep-message.bin')), false)
+  } finally {
+    await closeNode(a)
+    await closeNode(b)
+  }
+})
+
+await scenario('the attachment index knows which side still holds a copy', async () => {
+  const a = await makeNode('idx-a')
+  const b = await makeNode('idx-b')
+  try {
+    await pairNodes(a, b)
+    const source = join(await freshRoot('idx-src'), 'indexed.bin')
+    const bytes = randomBytes(4096)
+    await writeFile(source, bytes)
+    await a.sendByPath([b.self.deviceId], source)
+    await a.flush()
+
+    const sent = await a.attachments()
+    assert.equal(sent.rows.length, 1)
+    assert.equal(sent.rows[0].dir, 'out')
+    assert.equal(sent.rows[0].hasFile, false, 'a sent file leaves no local copy')
+    assert.equal(sent.rows[0].sourcePath, source)
+    assert.equal(sent.rows[0].sourceExists, true)
+    assert.equal(sent.totals.sentCount, 1)
+
+    const received = await b.attachments()
+    assert.equal(received.rows.length, 1)
+    assert.equal(received.rows[0].dir, 'in')
+    assert.equal(received.rows[0].hasFile, true)
+    assert.equal(received.totals.receivedBytes, bytes.length)
+  } finally {
+    await closeNode(a)
+    await closeNode(b)
+  }
+})
+
+await scenario('sending by host path records where the file came from', async () => {
+  const a = await makeNode('path-a')
+  const b = await makeNode('path-b')
+  try {
+    await pairNodes(a, b)
+    const source = join(await freshRoot('path-src'), 'from-disk.bin')
+    const bytes = randomBytes(3000)
+    await writeFile(source, bytes)
+    const sent = await a.sendByPath([b.self.deviceId], source)
+    await a.flush()
+    const message = (await a.store.readThread(b.self.deviceId)).find(candidate => candidate.id === sent.messages[0].id)
+    assert.equal(message?.file?.sourcePath, source)
+    assert.equal(await a.sourcePathOf(b.self.deviceId, sent.messages[0].id), source)
+    const received = (await b.store.readThread(a.self.deviceId)).at(-1)
+    assert.equal(received.file.sha256, sha256Hex(bytes))
+    assert.equal(received.file.sourcePath, undefined, 'a host path is meaningful only on the sender')
   } finally {
     await closeNode(a)
     await closeNode(b)

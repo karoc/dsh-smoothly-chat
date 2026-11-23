@@ -94,13 +94,24 @@ function foldThread(rows: readonly ThreadRecord[]): ThreadMessage[] {
   // must collect them first — a single pass would report every outbound
   // message as pending forever.
   const status = new Map<string, { status: 'sent' | 'failed'; error?: string }>()
+  const deleted = new Set<string>()
+  const removed = new Set<string>()
   for (const row of rows) {
+    if (row.t === 'deleted') {
+      deleted.add(row.id)
+      continue
+    }
+    if (row.t === 'attachment-removed') {
+      removed.add(row.id)
+      continue
+    }
     if (row.t !== 'status') continue
     status.set(row.id, row.error === undefined ? { status: row.status } : { status: row.status, error: row.error })
   }
   const messages: ThreadMessage[] = []
   for (const row of rows) {
-    if (row.t === 'status') continue
+    if (row.t === 'status' || row.t === 'deleted' || row.t === 'attachment-removed') continue
+    if (deleted.has(row.id)) continue
     messages.push({
       seq: row.seq,
       id: row.id,
@@ -113,6 +124,7 @@ function foldThread(rows: readonly ThreadRecord[]): ThreadMessage[] {
       ...(row.file === undefined ? {} : { file: row.file }),
       status: row.dir === 'in' ? 'sent' : status.get(row.id)?.status ?? 'pending',
       ...(status.get(row.id)?.error === undefined ? {} : { error: status.get(row.id)?.error }),
+      ...(removed.has(row.id) ? { attachmentRemoved: true } : {}),
     })
   }
   return messages.sort((left, right) => left.seq - right.seq)
@@ -361,6 +373,36 @@ export class Store {
     })
   }
 
+  /** Feature a local deletion: the row stays on disk, the message disappears. */
+  async deleteMessage(peerId: string, id: string, at: number): Promise<void> {
+    await this.mutex.run(async () => {
+      await this.appendThreadRow(peerId, { t: 'deleted', id, at })
+      await this.recountUnread(peerId)
+    })
+  }
+
+  /** Mark a message's file removed while keeping the message itself. */
+  async removeAttachment(peerId: string, id: string, at: number): Promise<void> {
+    await this.mutex.run(async () => {
+      await this.appendThreadRow(peerId, { t: 'attachment-removed', id, at })
+    })
+  }
+
+  /** Recompute one thread's unread count from its rows (after a deletion). */
+  private async recountUnread(peerId: string): Promise<void> {
+    const rows = await readJsonl(this.threadPath(peerId))
+    const deleted = new Set(rows.filter(row => row.t === 'deleted').map(row => row.id))
+    const mark = this.read[peerId] ?? 0
+    let unread = 0
+    for (const row of rows) {
+      if (row.t !== 'msg' || row.dir !== 'in') continue
+      if (row.seq <= mark || deleted.has(row.id)) continue
+      unread += 1
+    }
+    if (unread > 0) this.unread.set(peerId, unread)
+    else this.unread.delete(peerId)
+  }
+
   /** One message by id within a thread. */
   async messageById(peerId: string, id: string): Promise<ThreadMessage | undefined> {
     const rows = await readJsonl(this.threadPath(peerId))
@@ -370,6 +412,12 @@ export class Store {
   /** Whether a path lives inside this store's staging directory. */
   isStaged(path: string): boolean {
     return path.startsWith(join(this.root, 'tmp'))
+  }
+
+  /** Thread ids present on disk, including threads of unpaired machines. */
+  async threadPeerIds(): Promise<string[]> {
+    const names = await readdir(join(this.root, 'threads')).catch(() => [] as string[])
+    return names.filter(name => name.endsWith('.jsonl')).map(name => name.slice(0, -'.jsonl'.length))
   }
 
   /** Whether a message id already landed in a thread (idempotent redelivery). */
@@ -444,10 +492,12 @@ export class Store {
       const ids = new Set<string>()
       let unread = 0
       const readMark = this.read[peerId] ?? 0
+      const deleted = new Set(rows.filter(row => row.t === 'deleted').map(row => row.id))
       for (const row of rows) {
         if (row.t !== 'msg') continue
         lastSeq = Math.max(lastSeq, row.seq)
         ids.add(row.id)
+        if (deleted.has(row.id)) continue
         if (row.dir === 'in' && row.seq > readMark) unread += 1
       }
       this.seqs.set(peerId, lastSeq)

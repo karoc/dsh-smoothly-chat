@@ -78,6 +78,8 @@ export interface FileMeta {
   name: string
   size: number
   sha256: string
+  /** Absolute host path the file was sent from (absent for browser uploads). */
+  sourcePath?: string
 }
 
 /** One persisted thread row: a message or a delivery status update. */
@@ -95,6 +97,10 @@ export type ThreadRecord =
     file?: FileMeta
   }
   | { t: 'status'; id: string; status: 'sent' | 'failed'; error?: string; at: number }
+  /** The user deleted this message locally; it disappears from the thread. */
+  | { t: 'deleted'; id: string; at: number }
+  /** The file is gone but the message stays (the card says so). */
+  | { t: 'attachment-removed'; id: string; at: number }
 
 /** One message as the UI consumes it (status folded in). */
 export interface ThreadMessage {
@@ -109,6 +115,8 @@ export interface ThreadMessage {
   file?: FileMeta
   status: 'pending' | 'sent' | 'failed'
   error?: string
+  /** The file was deleted while the message kept its place. */
+  attachmentRemoved?: boolean
 }
 
 /** Text message envelope carried by `POST /peer/v1/messages`. */

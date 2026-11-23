@@ -14,6 +14,15 @@ a panel — never in a conversation, never in a prompt, never in a token bill.
   thread per peer).
 - **Broadcast**: send to every peer at once — implemented as N independent
   messages sharing a batch id, so one dead peer cannot hold up the others.
+- **Attachment manager**: the chat header's **Attachments** button opens a
+  drawer listing every sent and received file, with direction filters, name
+  search, time/size sorting and a jump back to the message. Received files can
+  be saved, revealed in the file manager, or deleted while the message stays
+  ("file removed"); sent files show where they came from when the host knows the
+  path. Delete selected messages in bulk from the same drawer.
+- **Message deletion**: hover a message to copy it or delete it. Deletion is
+  local only (the peer keeps its copy), append-only on disk, and it takes the
+  message's attachment file and any pending delivery with it.
 - **Update check in the panel**: one button compares the installed build (version
   plus the git commit baked into `lib/build-stamp.json`) with the repository's
   the registry's `latest` version, and says either "up to date" or which version

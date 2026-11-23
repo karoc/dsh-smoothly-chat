@@ -1,5 +1,34 @@
 # Changelog
 
+## v0.2.0 — unreleased
+
+- **Attachment manager**: a drawer off the chat header lists every file across
+  every peer — sent and received — with direction/name search, time/size sorting,
+  totals and a jump back to the message. Received rows offer Save a copy, Show
+  folder and Delete file; sent rows offer the original location when the host
+  knows it (see below) and Delete message otherwise. Bulk delete removes the
+  selected messages.
+- **Message deletion (local)**: delete any message from its hover actions. The
+  thread row stays on disk as a tombstone, so a crash cannot resurrect it, but
+  the message disappears from the panel, its attachment file is removed and a
+  pending outbound delivery is cancelled. The peer is not told — recalling on
+  both machines would need a protocol upgrade and is not part of this release.
+- **Delete file keeps the message**: the card stays with a "file removed" note
+  and no actions; the file itself is gone.
+- **Send by host path**: a path input in the composer sends a file the host can
+  read, records its absolute path in the message metadata, and lets the manager
+  reveal it later. When the original is gone the manager says "original gone"
+  and reveal answers 410 instead of pretending. Browser uploads and pastes never
+  reveal a path (the browser does not provide one) and say "original unknown".
+- **Copy a message**: hover action copies the raw text, preserving line breaks.
+- **Double-click selects the whole message**: the default word/line selection is
+  cancelled and the message's text node is selected, so Ctrl/Cmd+C copies every
+  line (verified live byte for byte).
+- API additions: `GET /attachments`, `POST /attachments/delete`,
+  `POST /messages/delete`, `POST /send-path`, `POST /reveal-source`.
+- Safety: every reveal path is derived on the host (message id → stored path);
+  the client never supplies a path for reveal. Deletion is append-only.
+
 ## v0.2.0 — in progress
 
 - **Copy one message** (hover action) writes the raw message text to the

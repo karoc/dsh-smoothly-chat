@@ -16,10 +16,12 @@ import {
   IconWarningTriangleOutlineRegular,
 } from '@deepseek-ai/dsh-client-ui-primitives'
 import { EnvelopeIcon } from './EnvelopeIcon.tsx'
+import { AttachmentsDrawer } from './AttachmentsDrawer.tsx'
 import {
   approveRequest,
   checkUpdates,
   createInvite,
+  deleteMessages,
   denyRequest,
   downloadFile,
   formatSize,
@@ -29,6 +31,7 @@ import {
   retryDelivery,
   selectPeer,
   sendFile,
+  sendPath,
   sendText,
   setPanelVisible,
   unpairPeer,
@@ -72,6 +75,11 @@ export function InboxPage(props: InboxPageProps) {
   const [notice, setNotice] = useState<string | null>(null)
   const [upload, setUpload] = useState<{ sent: number; total: number } | null>(null)
   const [copiedId, setCopiedId] = useState<string | null>(null)
+  const [drawerOpen, setDrawerOpen] = useState(false)
+  const [confirmDelete, setConfirmDelete] = useState<string | null>(null)
+  const [pathMode, setPathMode] = useState(false)
+  const [pathValue, setPathValue] = useState('')
+  const [focusMessage, setFocusMessage] = useState<{ peerId: string; id: string } | null>(null)
   const fileRef = useRef<HTMLInputElement | null>(null)
   const threadRef = useRef<HTMLDivElement | null>(null)
 
@@ -84,6 +92,18 @@ export function InboxPage(props: InboxPageProps) {
   const requests = state?.requests ?? []
   const peer = peers.find(candidate => candidate.deviceId === selected)
   const messages = selected === null ? [] : threads[selected] ?? []
+
+  // Jump from the attachment manager to the message it points at.
+  useEffect(() => {
+    if (focusMessage === null || focusMessage.peerId !== selected) return
+    const element = document.querySelector(`[data-msg-id="${CSS.escape(focusMessage.id)}"]`)
+    if (element === null) return
+    element.scrollIntoView({ block: 'center', behavior: 'smooth' })
+    element.classList.add('dsc-msg-focus')
+    const timer = window.setTimeout(() => { element.classList.remove('dsc-msg-focus') }, 1_600)
+    setFocusMessage(null)
+    return () => { window.clearTimeout(timer) }
+  }, [focusMessage, selected, messages])
 
   useEffect(() => {
     if (threadRef.current !== null) threadRef.current.scrollTop = threadRef.current.scrollHeight
@@ -258,6 +278,29 @@ export function InboxPage(props: InboxPageProps) {
     range.selectNodeContents(event.currentTarget)
     selection.removeAllRanges()
     selection.addRange(range)
+  }
+
+  const removeMessage = (message: ThreadMessage): void => {
+    void run(async () => {
+      await deleteMessages(message.peerId, [message.id])
+      setConfirmDelete(null)
+    })
+  }
+
+  const submitPath = (): void => {
+    const path = pathValue.trim()
+    if (path === '') return
+    void run(async () => {
+      try {
+        await sendPath(path, broadcast)
+        setPathValue('')
+        setPathMode(false)
+        setNotice(tr('sendPathDone'))
+      } catch (cause) {
+        setNotice(tr('sendPathMissing'))
+        throw cause
+      }
+    })
   }
 
   const preview = (candidate: PeerView): string => {
@@ -437,6 +480,9 @@ export function InboxPage(props: InboxPageProps) {
                 </div>
               </div>
               <span className="dsc-spacer" />
+              <button type="button" className="dsc-btn" onClick={() => { setDrawerOpen(true) }}>
+                {tr('attachments')}
+              </button>
               <button
                 type="button"
                 className="dsc-btn"
@@ -490,7 +536,10 @@ export function InboxPage(props: InboxPageProps) {
                           )
                         })()}
                       </div>
-                      {message.dir === 'in' && (
+                      {message.attachmentRemoved === true && (
+                        <div className="dsc-file-actions"><span className="dsc-hint">{tr('attachmentRemoved')}</span></div>
+                      )}
+                      {message.dir === 'in' && message.attachmentRemoved !== true && (
                         <div className="dsc-file-actions">
                           <button type="button" className="dsc-file-action" onClick={() => { download(message) }}>
                             {tr('saveCopy')}
@@ -521,6 +570,20 @@ export function InboxPage(props: InboxPageProps) {
                       <button type="button" className="dsc-msg-action" onClick={() => { copyMessage(message) }}>
                         {copiedId === message.id ? tr('copied') : tr('copyMessage')}
                       </button>
+                      {confirmDelete === message.id ? (
+                        <>
+                          <button type="button" className="dsc-msg-action danger" disabled={busy} onClick={() => { removeMessage(message) }}>
+                            {tr('deleteConfirm')}
+                          </button>
+                          <button type="button" className="dsc-msg-action" onClick={() => { setConfirmDelete(null) }}>
+                            {tr('cancel')}
+                          </button>
+                        </>
+                      ) : (
+                        <button type="button" className="dsc-msg-action danger" onClick={() => { setConfirmDelete(message.id) }}>
+                          {tr('deleteMessage')}
+                        </button>
+                      )}
                     </div>
                   </div>
                 </div>
@@ -554,6 +617,21 @@ export function InboxPage(props: InboxPageProps) {
                   <span className="dsc-progress"><span className="dsc-progress-fill" style={{ width: `${String(upload.total > 0 ? Math.round((upload.sent / upload.total) * 100) : 0)}%` }} /></span>
                 </div>
               )}
+              {pathMode && (
+                <div className="dsc-composer-row">
+                  <input
+                    className="dsc-input dsc-path-input"
+                    placeholder={tr('sendPathPlaceholder')}
+                    value={pathValue}
+                    onChange={event => { setPathValue(event.target.value) }}
+                    onKeyDown={(event) => { if (event.key === 'Enter') submitPath() }}
+                  />
+                  <button type="button" className="dsc-btn primary" disabled={busy || pathValue.trim() === ''} onClick={submitPath}>
+                    {tr('send')}
+                  </button>
+                  <button type="button" className="dsc-btn" onClick={() => { setPathMode(false) }}>{tr('cancel')}</button>
+                </div>
+              )}
               <div className="dsc-composer-row">
                 <input
                   ref={fileRef}
@@ -561,6 +639,9 @@ export function InboxPage(props: InboxPageProps) {
                   style={{ display: 'none' }}
                   onChange={(event) => { attach(event.target.files); event.target.value = '' }}
                 />
+                <button type="button" className="dsc-btn" onClick={() => { setPathMode(mode => !mode) }}>
+                  {tr('sendPath')}
+                </button>
                 <button type="button" className="dsc-btn dsc-icon-btn" title={tr('attach')} onClick={() => { fileRef.current?.click() }}>
                   <IconPaperclipOutlineRegular size={14} />
                 </button>

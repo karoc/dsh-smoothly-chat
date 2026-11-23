@@ -67,9 +67,31 @@ export interface ThreadMessage {
   at: number
   batchId?: string
   text?: string
-  file?: { name: string; size: number; sha256: string }
+  file?: { name: string; size: number; sha256: string; sourcePath?: string }
   status: 'pending' | 'sent' | 'failed'
   error?: string
+  attachmentRemoved?: boolean
+}
+
+/** One attachment row as the manager draws it. */
+export interface AttachmentRow {
+  peerId: string
+  peerName: string
+  id: string
+  dir: 'in' | 'out'
+  name: string
+  size: number
+  at: number
+  hasFile: boolean
+  sourcePath?: string
+  sourceExists?: boolean
+  attachmentRemoved: boolean
+}
+
+/** The attachment manager's whole answer. */
+export interface AttachmentsView {
+  rows: AttachmentRow[]
+  totals: { count: number; receivedCount: number; receivedBytes: number; sentCount: number }
 }
 
 /** What one update check learned. */
@@ -320,6 +342,43 @@ export async function unpairPeer(deviceId: string): Promise<void> {
   await refresh()
 }
 
+/** Read every attachment across peers, newest first. */
+export async function loadAttachments(): Promise<AttachmentsView> {
+  const body = await request<{ rows: AttachmentRow[]; totals: AttachmentsView['totals'] }>('/attachments')
+  return { rows: body.rows, totals: body.totals }
+}
+
+/** Delete messages locally (the rows stay on disk as tombstones). */
+export async function deleteMessages(peerId: string, ids: readonly string[]): Promise<number> {
+  const body = await request<{ removed: number }>('/messages/delete', {
+    method: 'POST',
+    body: JSON.stringify({ peerId, ids }),
+  })
+  await refresh()
+  return body.removed
+}
+
+/** Drop a received file but keep its message. */
+export async function deleteAttachment(peerId: string, id: string): Promise<void> {
+  await request('/attachments/delete', { method: 'POST', body: JSON.stringify({ peerId, id }) })
+  await refresh()
+}
+
+/** Reveal a sent file's original location (may fail: the original can be gone). */
+export async function revealSource(peerId: string, id: string): Promise<void> {
+  await request('/reveal-source', { method: 'POST', body: JSON.stringify({ peerId, id }) })
+}
+
+/** Send one host file by path, so the recipient's record knows where it came from. */
+export async function sendPath(path: string, broadcast: boolean): Promise<void> {
+  const target = broadcast
+    ? (snapshot.state?.peers ?? []).filter(peer => peer.pairedAt !== undefined).map(peer => peer.deviceId)
+    : snapshot.selected === null ? [] : [snapshot.selected]
+  if (target.length === 0) throw new Error('no peer selected')
+  await request('/send-path', { method: 'POST', body: JSON.stringify({ path, peerIds: target }) })
+  await refresh()
+}
+
 /** Ask the host to compare the installed build with the repository's main. */
 export async function checkUpdates(): Promise<UpdateInfo> {
   return request<UpdateInfo>('/update')
@@ -333,17 +392,27 @@ export async function retryDelivery(): Promise<void> {
 
 /** Reveal the received file's folder in the OS file manager (folder only). */
 export async function revealFile(message: ThreadMessage): Promise<void> {
+  await revealAttachment(message.peerId, message.id)
+}
+
+/** Reveal the received file's folder (by ids, for the attachment manager). */
+export async function revealAttachment(peerId: string, id: string): Promise<void> {
   await request('/reveal', {
     method: 'POST',
-    body: JSON.stringify({ peerId: message.peerId, id: message.id }),
+    body: JSON.stringify({ peerId, id }),
   })
 }
 
 /** Save a copy of an already-received file through the browser. */
 export async function downloadFile(message: ThreadMessage): Promise<void> {
   if (message.file === undefined) return
+  await saveReceivedFile(message.peerId, message.id, message.file.name)
+}
+
+/** Save a received file through the browser (by ids, for the attachment manager). */
+export async function saveReceivedFile(peerId: string, id: string, name: string): Promise<void> {
   const response = await fetch(
-    `${API}/file?peer=${encodeURIComponent(message.peerId)}&id=${encodeURIComponent(message.id)}`,
+    `${API}/file?peer=${encodeURIComponent(peerId)}&id=${encodeURIComponent(id)}`,
     { credentials: 'same-origin' },
   )
   if (!response.ok) throw new Error(`download failed (HTTP ${String(response.status)})`)
@@ -351,7 +420,7 @@ export async function downloadFile(message: ThreadMessage): Promise<void> {
   const url = URL.createObjectURL(blob)
   const anchor = document.createElement('a')
   anchor.href = url
-  anchor.download = message.file.name
+  anchor.download = name
   document.body.appendChild(anchor)
   anchor.click()
   anchor.remove()

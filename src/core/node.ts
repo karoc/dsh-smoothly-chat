@@ -4,6 +4,9 @@
  * here; the DSH plugin entry is a thin adapter over this class.
  */
 
+import { existsSync } from 'node:fs'
+import { rm, stat } from 'node:fs/promises'
+import { join } from 'node:path'
 import { networkInterfaces } from 'node:os'
 import {
   formatPairingString,
@@ -36,6 +39,7 @@ export interface LocalAddress {
 /** Events the host half forwards to the UI (and SSE subscribers). */
 export type ChatEvent =
   | { type: 'inbox'; peerId: string; messageId: string }
+  | { type: 'thread'; peerId: string }
   | { type: 'progress'; peerId: string; messageId: string; sent: number; total: number }
   | { type: 'status'; peerId: string; messageId: string; status: 'sent' | 'failed'; error?: string }
   | { type: 'peers' }
@@ -364,6 +368,122 @@ export class ChatNode {
       port: request.port,
       requestedAt: request.requestedAt,
     }))
+  }
+
+  /** Cancel one queued delivery and drop its staged copy. */
+  private async cancelDelivery(id: string): Promise<void> {
+    const records = await this.store.listOutbox()
+    const record = records.find(candidate => candidate.id === id)
+    if (record === undefined) return
+    await this.store.deleteOutbox(id)
+    if (record.kind === 'file' && record.file !== undefined && this.store.isStaged(record.file.path)) {
+      await rm(record.file.path, { force: true })
+    }
+  }
+
+  /**
+   * Delete messages locally (tombstones): the rows stay on disk so a crash
+   * cannot resurrect them, the thread stops showing them, and any attachment
+   * file or queued delivery that belonged to them is cleaned up.
+   */
+  async deleteMessages(peerId: string, ids: readonly string[]): Promise<number> {
+    let removed = 0
+    for (const id of ids) {
+      const message = await this.store.messageById(peerId, id)
+      if (message === undefined) continue
+      if (message.kind === 'file') {
+        if (message.dir === 'out') await this.cancelDelivery(id)
+        else await rm(this.store.fileDir(id), { recursive: true, force: true })
+      }
+      if (message.dir === 'out') await this.cancelDelivery(id)
+      await this.store.deleteMessage(peerId, id, this.now())
+      removed += 1
+    }
+    if (removed > 0) this.emit({ type: 'thread', peerId })
+    return removed
+  }
+
+  /** Drop a received file but keep the message (its card says removed). */
+  async removeAttachment(peerId: string, id: string): Promise<void> {
+    const message = await this.store.messageById(peerId, id)
+    if (message?.file === undefined) throw new Error('message has no attachment')
+    if (message.dir === 'out') throw new Error('sent attachments have no local copy to delete')
+    await rm(this.store.fileDir(id), { recursive: true, force: true })
+    await this.store.removeAttachment(peerId, id, this.now())
+    this.emit({ type: 'thread', peerId })
+  }
+
+  /** Every file message across every thread, with what this machine still holds. */
+  async attachments(): Promise<{
+    rows: {
+      peerId: string
+      peerName: string
+      id: string
+      dir: 'in' | 'out'
+      name: string
+      size: number
+      at: number
+      hasFile: boolean
+      sourcePath?: string
+      sourceExists?: boolean
+      attachmentRemoved: boolean
+    }[]
+    totals: { count: number; receivedCount: number; receivedBytes: number; sentCount: number }
+  }> {
+    const peerNames = new Map(this.store.peers().map(peer => [peer.deviceId, peer.name]))
+    const rows = []
+    let receivedCount = 0
+    let receivedBytes = 0
+    let sentCount = 0
+    for (const peerId of await this.store.threadPeerIds()) {
+      for (const message of await this.store.readThread(peerId, { limit: 100_000 })) {
+        if (message.kind !== 'file' || message.file === undefined) continue
+        const path = join(this.store.fileDir(message.id), message.file.name)
+        const hasFile = message.dir === 'in' && existsSync(path)
+        if (hasFile) {
+          receivedCount += 1
+          receivedBytes += message.file.size
+        }
+        if (message.dir === 'out') sentCount += 1
+        rows.push({
+          peerId,
+          peerName: peerNames.get(peerId) ?? peerId.slice(0, 8),
+          id: message.id,
+          dir: message.dir,
+          name: message.file.name,
+          size: message.file.size,
+          at: message.at,
+          hasFile,
+          ...(message.file.sourcePath === undefined ? {} : { sourcePath: message.file.sourcePath }),
+          ...(message.file.sourcePath === undefined ? {} : { sourceExists: existsSync(message.file.sourcePath) }),
+          attachmentRemoved: message.attachmentRemoved === true,
+        })
+      }
+    }
+    rows.sort((left, right) => right.at - left.at)
+    return { rows, totals: { count: rows.length, receivedCount, receivedBytes, sentCount } }
+  }
+
+  /** The host path a sent file came from, or undefined for browser uploads. */
+  async sourcePathOf(peerId: string, id: string): Promise<string | undefined> {
+    const message = await this.store.messageById(peerId, id)
+    return message?.file?.sourcePath
+  }
+
+  /** Send one host file by path, remembering where it came from. */
+  async sendByPath(peerIds: readonly string[], path: string, name?: string): Promise<{ batchId: string; messages: ThreadMessage[] }> {
+    const info = await stat(path).catch(() => undefined)
+    if (info === undefined || !info.isFile()) throw new Error('not a file on this machine')
+    const batchId = randomId(8)
+    const messages: ThreadMessage[] = []
+    for (const peerId of peerIds) {
+      const peer = this.store.peer(peerId)
+      if (peer === undefined || peer.pairedAt === undefined) continue
+      messages.push(await this.outbox.enqueueFile(peerId, path, name, batchId, path))
+    }
+    if (messages.length === 0) throw new Error('no paired peer to send to')
+    void this.outbox.flush().catch(() => {})
+    return { batchId, messages }
   }
 
   /** Remove one pair on both sides (remote best effort). */

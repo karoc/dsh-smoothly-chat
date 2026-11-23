@@ -92,7 +92,7 @@ export class Outbox {
   }
 
   /** Queue one file for one peer. The digest is computed once, up front. */
-  async enqueueFile(peerId: string, path: string, name: string | undefined, batchId?: string): Promise<ThreadMessage> {
+  async enqueueFile(peerId: string, path: string, name: string | undefined, batchId?: string, sourcePath?: string): Promise<ThreadMessage> {
     const info = await stat(path)
     if (!info.isFile()) throw new Error(`not a file: ${path}`)
     const digest = await hashFile(path)
@@ -104,7 +104,7 @@ export class Outbox {
       dir: 'out',
       kind: 'file',
       at,
-      file: { name: fileName, size: info.size, sha256: digest },
+      file: { name: fileName, size: info.size, sha256: digest, ...(sourcePath === undefined ? {} : { sourcePath }) },
       ...(batchId === undefined ? {} : { batchId }),
     })
     await this.store.saveOutbox({

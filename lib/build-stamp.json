@@ -1,7 +1,8 @@
 {
   "version": 1,
-  "hash": "6aec4b3f857fe9932b2598f23749453f0d7c120741fc1baa31e189a306797c07",
+  "hash": "cf475b95814cc04d0810e8f2b1fe9ac02d1188a1b00b6ce7152c39065d5f958b",
   "files": [
+    "src/client/AttachmentsDrawer.tsx",
     "src/client/EnvelopeIcon.tsx",
     "src/client/InboxIcon.tsx",
     "src/client/InboxPage.tsx",
@@ -19,10 +20,10 @@
     "src/core/types.ts",
     "src/index.ts"
   ],
-  "builtAt": "2026-11-23T10:19:32.518Z",
-  "commit": "a8e458c12aff12e2250c5fb95a04392cbb35622f",
+  "builtAt": "2026-11-23T12:43:11.520Z",
+  "commit": "869dcf47be5fe7e1470f6549458031cdb15fe6d0",
   "package": {
     "name": "dsh-smoothly-chat",
-    "version": "0.1.4"
+    "version": "0.2.0"
   }
 }
