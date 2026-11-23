@@ -1,5 +1,18 @@
 # Changelog
 
+## v0.2.0 — in progress
+
+- **Copy one message** (hover action) writes the raw message text to the
+  clipboard through the text value, not the browser selection, so a multi-line
+  message stays multi-line.
+- **Double-click selects the whole message**: the default word/line selection is
+  cancelled and a range over the message's text node is selected, so Ctrl/Cmd+C
+  copies every line. Verified live: the selection and the clipboard both match
+  the original string byte for byte.
+- Planned for the same release: attachment manager (sent + received), message
+  deletion with tombstones, and sending by host path so "show original location"
+  has a path to show.
+
 ## v0.1.4 — unreleased
 
 - **Clipboard button tells the truth**: it distinguishes "no file in the

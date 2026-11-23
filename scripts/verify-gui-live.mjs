@@ -71,7 +71,10 @@ async function ensurePanel(page) {
 }
 
 const browser = await chromium.launch({ headless: true })
-const context = await browser.newContext({ viewport: { width: 1440, height: 900 } })
+const context = await browser.newContext({
+  viewport: { width: 1440, height: 900 },
+  permissions: ['clipboard-read', 'clipboard-write'],
+})
 const page = await context.newPage()
 const consoleErrors = []
 page.on('console', message => { if (message.type() === 'error') consoleErrors.push(message.text()) })
@@ -167,6 +170,27 @@ try {
   const rendered = await waitFor(async () => (await page.locator(`text=${marker}`).count()) > 0, 20_000)
   if (!rendered) fail('inbound text did not render in the thread')
   else note('inbound text rendered')
+
+  // ── multi-line copy: exact text through the clipboard ───────────────────
+  const multiline = `line-a-${randomBytes(3).toString('hex')}\nline-b\nline-c`
+  await node.sendText([pluginDeviceId], multiline)
+  await node.flush()
+  const multiRendered = await waitFor(async () => (await page.locator(`text=${multiline.split('\n')[0]}`).count()) > 0, 15_000)
+  if (!multiRendered) fail('multi-line message did not render')
+  else {
+    const bubble = page.locator('.dsc-bubble', { hasText: multiline.split('\n')[0] }).last()
+    await bubble.dblclick()
+    const selected = await page.evaluate(() => window.getSelection()?.toString() ?? '')
+    if (selected !== multiline) fail(`double-click selected ${JSON.stringify(selected)} instead of the whole message`)
+    else note('double-click selected the whole multi-line message')
+
+    const copyAction = page.locator('.dsc-msg', { hasText: multiline.split('\n')[0] }).last().locator('.dsc-msg-action')
+    await copyAction.click()
+    await page.waitForTimeout(200)
+    const clipboard = await page.evaluate(async () => navigator.clipboard.readText())
+    if (clipboard !== multiline) fail(`clipboard holds ${JSON.stringify(clipboard)} instead of the message`)
+    else note('copy action kept every line in the clipboard')
+  }
 
   // The selected thread is on screen, so the unread count must clear itself.
   const autoRead = await waitFor(async () => (await page.locator('.dsc-badge').count()) === 0, 8_000)

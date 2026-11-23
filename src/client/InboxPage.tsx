@@ -71,6 +71,7 @@ export function InboxPage(props: InboxPageProps) {
   const [requestsOpen, setRequestsOpen] = useState(false)
   const [notice, setNotice] = useState<string | null>(null)
   const [upload, setUpload] = useState<{ sent: number; total: number } | null>(null)
+  const [copiedId, setCopiedId] = useState<string | null>(null)
   const fileRef = useRef<HTMLInputElement | null>(null)
   const threadRef = useRef<HTMLDivElement | null>(null)
 
@@ -226,6 +227,37 @@ export function InboxPage(props: InboxPageProps) {
     void downloadFile(message).catch((cause: unknown) => {
       setActionError(cause instanceof Error ? cause.message : String(cause))
     })
+  }
+
+  /**
+   * Copy one message verbatim. Going through the text value (not the browser
+   * selection) is what keeps a multi-line message multi-line: the selection can
+   * include the status line or a line box break, the raw text cannot.
+   */
+  const copyMessage = (message: ThreadMessage): void => {
+    const text = message.text ?? message.file?.name ?? ''
+    if (text === '') return
+    void navigator.clipboard.writeText(text).then(() => {
+      setCopiedId(message.id)
+      window.setTimeout(() => { setCopiedId(current => current === message.id ? null : current) }, 1_500)
+    }).catch((cause: unknown) => {
+      setActionError(cause instanceof Error ? cause.message : String(cause))
+    })
+  }
+
+  /**
+   * Double-click a bubble selects the whole message. The default word/line
+   * selection is cancelled first; the range covers the one text node that holds
+   * the message, so a following Ctrl/Cmd+C copies every line.
+   */
+  const selectWholeMessage = (event: React.MouseEvent<HTMLDivElement>): void => {
+    event.preventDefault()
+    const selection = window.getSelection()
+    if (selection === null) return
+    const range = document.createRange()
+    range.selectNodeContents(event.currentTarget)
+    selection.removeAllRanges()
+    selection.addRange(range)
   }
 
   const preview = (candidate: PeerView): string => {
@@ -478,11 +510,18 @@ export function InboxPage(props: InboxPageProps) {
                       )}
                     </div>
                   ) : (
-                    <div className="dsc-bubble">{message.text}</div>
+                    <div className="dsc-bubble" onDoubleClick={selectWholeMessage}>{message.text}</div>
                   )}
-                  <div className={`dsc-status${message.status === 'failed' ? ' failed' : ''}`}>
-                    {formatTime(message.at, Date.now(), tr('timeNow'))}
-                    {message.dir === 'out' && ` · ${message.status === 'sent' ? tr('sent') : message.status === 'pending' ? tr('pending') : tr('failed')}`}
+                  <div className="dsc-msg-foot">
+                    <div className={`dsc-status${message.status === 'failed' ? ' failed' : ''}`}>
+                      {formatTime(message.at, Date.now(), tr('timeNow'))}
+                      {message.dir === 'out' && ` · ${message.status === 'sent' ? tr('sent') : message.status === 'pending' ? tr('pending') : tr('failed')}`}
+                    </div>
+                    <div className="dsc-msg-actions">
+                      <button type="button" className="dsc-msg-action" onClick={() => { copyMessage(message) }}>
+                        {copiedId === message.id ? tr('copied') : tr('copyMessage')}
+                      </button>
+                    </div>
                   </div>
                 </div>
               ))}

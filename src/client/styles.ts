@@ -225,6 +225,31 @@ const CSS = `
   padding: 2px 4px;
 }
 .dsc-status { margin-top: 3px; font-size: 10px; color: var(--dsw-alias-label-tertiary); }
+.dsc-msg-foot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 3px;
+  min-height: 16px;
+}
+.dsc-msg-actions {
+  display: inline-flex;
+  gap: 6px;
+  opacity: 0;
+  transition: opacity 120ms ease;
+}
+.dsc-msg:hover .dsc-msg-actions,
+.dsc-msg:focus-within .dsc-msg-actions { opacity: 1; }
+.dsc-msg-action {
+  border: none;
+  background: none;
+  padding: 0;
+  font: inherit;
+  font-size: 10px;
+  color: var(--dsw-alias-brand-primary);
+  cursor: pointer;
+}
+.dsc-bubble { user-select: text; }
 .dsc-status.failed { color: var(--dsw-alias-state-error-primary); }
 .dsc-progress {
   display: inline-block;
