@@ -20,29 +20,18 @@
   reveal it later. When the original is gone the manager says "original gone"
   and reveal answers 410 instead of pretending. Browser uploads and pastes never
   reveal a path (the browser does not provide one) and say "original unknown".
-- **Copy a message**: hover action copies the raw text, preserving line breaks.
+- **Copy a message** (hover action) writes the raw message text through the text
+  value, not the browser selection, so a multi-line message stays multi-line.
 - **Double-click selects the whole message**: the default word/line selection is
-  cancelled and the message's text node is selected, so Ctrl/Cmd+C copies every
-  line (verified live byte for byte).
+  cancelled and a range over the message's text node is selected, so Ctrl/Cmd+C
+  copies every line. Verified live: the selection and the clipboard both match
+  the original string byte for byte.
 - API additions: `GET /attachments`, `POST /attachments/delete`,
   `POST /messages/delete`, `POST /send-path`, `POST /reveal-source`.
 - Safety: every reveal path is derived on the host (message id → stored path);
   the client never supplies a path for reveal. Deletion is append-only.
 
-## v0.2.0 — in progress
-
-- **Copy one message** (hover action) writes the raw message text to the
-  clipboard through the text value, not the browser selection, so a multi-line
-  message stays multi-line.
-- **Double-click selects the whole message**: the default word/line selection is
-  cancelled and a range over the message's text node is selected, so Ctrl/Cmd+C
-  copies every line. Verified live: the selection and the clipboard both match
-  the original string byte for byte.
-- Planned for the same release: attachment manager (sent + received), message
-  deletion with tombstones, and sending by host path so "show original location"
-  has a path to show.
-
-## v0.1.4 — unreleased
+## v0.1.4
 
 - **Clipboard button tells the truth**: it distinguishes "no file in the
   clipboard" from "the browser exposed only a `file://` path (typical for macOS
@@ -51,14 +40,14 @@
   items declared as `kind: 'file'` are accepted even when their media type looks
   textual (e.g. a copied `.txt`).
 
-## v0.1.3 — unreleased
+## v0.1.3
 
 - **Paste to send**: files and screenshots pasted into the composer (Ctrl/Cmd+V)
   are sent directly; plain text still pastes as text and is never turned into a
   file. A clipboard button reads files explicitly for browsers that only expose
   them through the Clipboard API (permission may be asked).
 
-## v0.1.2 — unreleased
+## v0.1.2
 
 - **Update check is version-aware**: it compares the installed version with the
   registry's `latest` (commit comparison only breaks ties for Git installs) and
@@ -66,7 +55,7 @@
   Plugins page's Update button; Git install → uninstall and reinstall by package
   name. The startup log now prints the version next to the mailbox root.
 
-## v0.1.1 — unreleased
+## v0.1.1
 
 - **Transfer progress**: the composer shows the browser→host upload percentage
   (XMLHttpRequest upload events) and each outbound file card shows a thin bar for
@@ -89,7 +78,7 @@
   copy, so deleting the sender's original after a successful send changes
   nothing; partial transfers are discarded.
 
-## v0.1.0 — unreleased
+## v0.1.0
 
 First release: the machine-level inbox for DSH instances on one LAN.
 

@@ -92,6 +92,13 @@ scenario('missing CHANGELOG entry is refused', () => {
   writeFileSync(path, text.replace(/^## v[^\n]*$/mu, '## v0.0.0'))
 }, 'has no "## v')
 
+scenario('a duplicated version section is refused', () => {
+  const path = join(clone, 'CHANGELOG.md')
+  const text = readFileSync(path, 'utf8')
+  const version = JSON.parse(readFileSync(join(clone, 'package.json'), 'utf8')).version
+  writeFileSync(path, text.replace('## v0.1.4', `## v${version}`))
+}, 'declares v')
+
 scenario('stale build products are refused', () => {
   const path = join(clone, 'src', 'core', 'protocol.ts')
   const text = readFileSync(path, 'utf8')

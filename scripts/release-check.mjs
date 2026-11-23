@@ -53,6 +53,14 @@ if (!existsSync(join(root, 'CHANGELOG.md'))) {
   fail('missing CHANGELOG.md')
 } else {
   const changelog = read('CHANGELOG.md')
+  const headings = [...changelog.matchAll(/^## v(\S+)/gmu)].map(match => match[1])
+  const seen = new Set()
+  const duplicated = headings.find(version => {
+    if (seen.has(version)) return true
+    seen.add(version)
+    return false
+  })
+  if (duplicated !== undefined) fail(`CHANGELOG.md declares v${duplicated} twice; each version has exactly one section`)
   const heading = `## v${pkg.version}`
   const index = changelog.indexOf(heading)
   if (index === -1) {
