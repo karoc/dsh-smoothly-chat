@@ -1,5 +1,20 @@
 # Changelog
 
+## v0.2.1 — unreleased
+
+- **DSH 0.3.0-rc.1 compatibility**: `engines.dsh` is now `^0.3.0-rc.1`, so the
+  profile no longer refuses the bundle with `incompatible-version`. The check
+  was stale, not the code: the host half uses only the slot, locale and
+  web-server seams, and the client half keeps `react` external, uses no removed
+  React 19 APIs (`ReactDOM.render`, `findDOMNode`, string refs, legacy context,
+  `defaultProps`), and reads `useRef` with an argument.
+- **React 19 toolchain**: `react`/`@types/react`/`@types/react-dom` move to
+  19.3 so `tsc` checks the same types the browser provides.
+- No runtime API migration was needed; the guides `react-19-client-runtime`,
+  `client-packages-dynamic-plugins`, `responsive-standard-props`,
+  `hoc-slot-children-outlet` and `cordis-emit-error-isolation` were checked
+  against this plugin and none reaches a surface it uses.
+
 ## v0.2.0 — unreleased
 
 - **Attachment manager**: a drawer off the chat header lists every file across

@@ -16,7 +16,8 @@ sentence:
 3. every negative guarantee ("never", "cannot", "not reachable") — find the
    branch in the source that enforces it;
 4. every known limitation (NAT'd WSL, plaintext HTTP, no relay, no discovery);
-5. every version claim (DSH 0.2.x route policy, Node >= 18).
+5. every version claim (DSH `^0.3.0-rc.1` route policy and React 19 client
+   runtime, Node >= 18).
 
 If a sentence cannot be verified against the code, fix the sentence or the code
 before the tag. A published tag is never moved; an unreleased tag may be moved
@@ -25,7 +26,7 @@ after a documentation fix (`git tag -f` + `git push --force origin <tag>`).
 ## Verification before every release
 
 ```sh
-npm test                 # protocol E2E (14) + UI API (6) + host adapter (1)
+npm test                 # protocol E2E (22) + UI API (10) + host adapter (1)
 npm run bundle           # rebuild lib/ and refresh lib/build-stamp.json (commit both)
 npm run typecheck
 npm run bundle
@@ -53,6 +54,33 @@ exits non-zero; it also asserts a positive control passes.
 
 npm publishing is a human action when 2FA is enabled: an agent prepares
 everything up to "one command to publish" and hands that command over.
+
+## Compatibility floor
+
+`engines.dsh` is `^0.3.0-rc.1`. Before widening it, run `npx tsc --noEmit`
+against the checkout's client packages (React 19 types and the `/client`
+specifiers), `node scripts/check-icons.mjs`, and the host adapter test; a DSH
+upgrade that removes an icon, a slot or a client seam must fail here, not in the
+browser. The client bundle keeps `react` and `react/jsx-runtime` external — a
+bundled React copy does not render under the shell's React 19. A version
+exemption is a risk acceptance, never a fix.
+
+## Attachment and deletion invariants
+
+- **Deletion is local and append-only.** A deleted message is a `{t:'deleted'}`
+  tombstone row; the JSONL is never rewritten. The fold hides the message, the
+  unread recount skips it, and its attachment file (or pending outbox record and
+  staged copy) is removed in the same call. There is no recall: the peer keeps
+  its copy and the wire protocol has no delete endpoint.
+- **Reveal paths are host-derived.** `/reveal`, `/reveal-source` and
+  `/attachments` accept a `peerId` + message id only; the path comes from the
+  stored message metadata. The client never supplies a path.
+- **Sent files leave no copy.** Only path-sent messages carry `sourcePath`;
+  browser uploads carry no path and the manager says "original unknown" instead
+  of guessing.
+- **Attachment removal keeps the message.** `{t:'attachment-removed'}` marks the
+  card, the record stays addressable, and deleting the file never touches the
+  peer's copy.
 
 ## Security invariants (do not regress)
 

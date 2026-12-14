@@ -29,8 +29,10 @@
 
 ## 安装
 
-要求 DSH `^0.2.2-rc.3`（rc.3 与 rc.4 的差异只在模型转译与一个实验性 tunnel
-worker，插件相关的接口两边一致）。
+要求 DSH `^0.3.0-rc.1`。客户端半区跑在 React 19 的共享模块表上（bundle 把
+`react` 保持为外部依赖，且不使用任何被 React 19 移除的 API）；宿主半区只用到
+0.3 的槽位、locale 与 web server 接缝。更旧的 DSH 版本会被拒绝加载，而不是
+半加载。
 
 ```sh
 dsh plugin --profile web add dsh-smoothly-chat

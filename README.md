@@ -37,8 +37,10 @@ a panel — never in a conversation, never in a prompt, never in a token bill.
 
 ## Install
 
-Requires DSH `^0.2.2-rc.3` (rc.3 and rc.4 differ only in model-translation and an
-experimental tunnel worker; the plugin surfaces are identical in both).
+Requires DSH `^0.3.0-rc.1`. The client half runs on the React 19 module table
+(the bundle keeps `react` external and uses no removed React APIs); the host
+half uses only the 0.3 slot, locale and web-server seams. Older DSH releases
+are refused rather than half-loaded.
 
 ```sh
 dsh plugin --profile web add dsh-smoothly-chat

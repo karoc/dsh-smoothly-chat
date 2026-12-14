@@ -20,10 +20,10 @@
     "src/core/types.ts",
     "src/index.ts"
   ],
-  "builtAt": "2026-11-23T12:43:11.520Z",
-  "commit": "869dcf47be5fe7e1470f6549458031cdb15fe6d0",
+  "builtAt": "2026-12-14T11:58:25.969Z",
+  "commit": "457cc50193cbd74295db29af02501a0a014002a4",
   "package": {
     "name": "dsh-smoothly-chat",
-    "version": "0.2.0"
+    "version": "0.2.1"
   }
 }

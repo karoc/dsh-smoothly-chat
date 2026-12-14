@@ -1,6 +1,6 @@
 {
   "name": "dsh-smoothly-chat",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "DSH Smoothly Chat (思磨力讯): peer-to-peer text and file messaging between DSH instances on the same LAN — a machine-level inbox that never touches a conversation.",
   "type": "module",
   "main": "lib/index.js",
@@ -55,7 +55,7 @@
   },
   "engines": {
     "node": ">=18",
-    "dsh": "^0.2.2-rc.3"
+    "dsh": "^0.3.0-rc.1"
   },
   "keywords": [
     "deepseek-harness",
@@ -84,9 +84,9 @@
   },
   "devDependencies": {
     "@types/node": "^22.0.0",
-    "@types/react": "~18.3.1",
-    "@types/react-dom": "^18.3.0",
-    "react": "^18.2.0",
+    "@types/react": "~19.3.0",
+    "@types/react-dom": "~19.3.0",
+    "react": "^19.3.1",
     "tsdown": "^0.22.0",
     "typescript": "^5.6.0"
   }
