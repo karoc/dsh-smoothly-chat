@@ -32,6 +32,10 @@ npm run typecheck
 npm run bundle
 npm run release:check    # structure gate: README parity, CHANGELOG, files, freshness, clean tree
 npm run test:controls    # negative controls: the gate must actually go red
+
+# live GUI (needs a running dsh web and Playwright; DSH_CHROMIUM_PATH pins a
+# locally cached Chromium when the installed Playwright expects another revision)
+DSH_WEB_URL="$(~/.local/bin/dsh-web-url)" npm run verify:gui:live
 ```
 
 A green gate you have never seen fail is not evidence. `test:controls` clones

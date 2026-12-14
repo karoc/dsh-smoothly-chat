@@ -70,7 +70,12 @@ async function ensurePanel(page) {
   return page.locator('[data-dsc-root]').isVisible().catch(() => false)
 }
 
-const browser = await chromium.launch({ headless: true })
+// A locally cached browser may be a different revision than the installed
+// Playwright expects; DSH_CHROMIUM_PATH pins the executable in that case.
+const browser = await chromium.launch({
+  headless: true,
+  ...(process.env.DSH_CHROMIUM_PATH === undefined ? {} : { executablePath: process.env.DSH_CHROMIUM_PATH }),
+})
 const context = await browser.newContext({
   viewport: { width: 1440, height: 900 },
   permissions: ['clipboard-read', 'clipboard-write'],
@@ -270,11 +275,26 @@ try {
       if (!listed) fail('the attachment drawer did not list the exchanged files')
       else note('attachment drawer listed sent and received files')
 
-      const received = drawer.locator('.dsc-att-row', { hasText: 'e2e-payload.bin' }).first()
+      // Earlier runs leave orphan threads (peers are cleaned, files stay), so
+      // select this run's file by id instead of by a shared name.
+      const targetId = await page.evaluate(async (peer) => {
+        const response = await fetch(`/smoothly-chat/api/thread?peer=${encodeURIComponent(peer)}`)
+        const body = response.ok ? await response.json() : { messages: [] }
+        return (body.messages ?? []).find(message => message.file?.name === 'e2e-payload.bin' && message.dir === 'in')?.id
+      }, node.self.deviceId)
+      if (targetId === undefined) fail('the received file is missing from the panel thread')
+      const received = drawer.locator(`[data-attachment-id="${targetId}"]`)
       await received.locator('.dsc-msg-action', { hasText: 'Delete file' }).click()
+      // The deletion is local to the panel's machine: assert through the
+      // attachment index the drawer itself reads, not through the sender.
       const removed = await waitFor(async () => {
-        const thread = await node.store.readThread(pluginDeviceId)
-        return thread.some(message => message.file?.name === 'e2e-payload.bin' && message.attachmentRemoved === true)
+        const rows = await page.evaluate(async (id) => {
+          const response = await fetch(`/smoothly-chat/api/attachments?t=${Date.now()}`)
+          if (!response.ok) return []
+          const body = await response.json()
+          return (body.rows ?? []).filter(row => row.id === id)
+        }, targetId)
+        return rows.some(row => row.attachmentRemoved === true)
       }, 10_000)
       if (!removed) fail('deleting an attachment did not mark its message')
       else note('deleting an attachment kept the message and marked it')
@@ -296,7 +316,7 @@ try {
     await writeFile(hostFile, randomBytes(257))
     await page.locator('.dsc-btn', { hasText: 'Send by path' }).click()
     await page.locator('.dsc-path-input').fill(hostFile)
-    await page.locator('.dsc-composer-row .dsc-btn.primary').last().click()
+    await page.locator('.dsc-path-row .dsc-btn.primary').click()
     const pathArrived = await waitFor(async () => {
       const thread = await node.store.readThread(pluginDeviceId)
       return thread.some(message => message.dir === 'in' && message.file?.name === 'from-path.bin')

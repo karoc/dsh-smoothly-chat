@@ -25,7 +25,12 @@ const failures = []
 const notes = []
 mkdirSync('.verify', { recursive: true })
 
-const browser = await chromium.launch({ headless: true })
+// A locally cached browser may be a different revision than the installed
+// Playwright expects; DSH_CHROMIUM_PATH pins the executable in that case.
+const browser = await chromium.launch({
+  headless: true,
+  ...(process.env.DSH_CHROMIUM_PATH === undefined ? {} : { executablePath: process.env.DSH_CHROMIUM_PATH }),
+})
 const context = await browser.newContext({ viewport: { width: 1440, height: 900 } })
 const page = await context.newPage()
 const consoleErrors = []

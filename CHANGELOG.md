@@ -10,6 +10,10 @@
   `defaultProps`), and reads `useRef` with an argument.
 - **React 19 toolchain**: `react`/`@types/react`/`@types/react-dom` move to
   19.3 so `tsc` checks the same types the browser provides.
+- **Fixed in the same release**: 0.2.0 wired the Attachments header button but
+  never mounted the drawer component, so the button did nothing. The live GUI
+  test now opens the drawer, deletes an attachment, deletes a message and sends
+  a file by host path against the running 0.3.0-rc.1 instance.
 - No runtime API migration was needed; the guides `react-19-client-runtime`,
   `client-packages-dynamic-plugins`, `responsive-standard-props`,
   `hoc-slot-children-outlet` and `cordis-emit-error-isolation` were checked

@@ -618,7 +618,7 @@ export function InboxPage(props: InboxPageProps) {
                 </div>
               )}
               {pathMode && (
-                <div className="dsc-composer-row">
+                <div className="dsc-composer-row dsc-path-row">
                   <input
                     className="dsc-input dsc-path-input"
                     placeholder={tr('sendPathPlaceholder')}
@@ -667,6 +667,17 @@ export function InboxPage(props: InboxPageProps) {
           </>
         )}
         {loading && state === undefined && <div className="dsc-hint" style={{ padding: '12px' }}>{tr('loading')}</div>}
+        <AttachmentsDrawer
+          open={drawerOpen}
+          onClose={() => { setDrawerOpen(false) }}
+          onJump={(peerId, id) => {
+            if (peerId !== selected) {
+              void run(async () => { await selectPeer(peerId) })
+            }
+            setFocusMessage({ peerId, id })
+          }}
+          tr={tr}
+        />
       </section>
     </div>
   )
